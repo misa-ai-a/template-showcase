@@ -32,10 +32,14 @@ for (const p of PREFIXES) {
   if (!fs.existsSync(dir)) {
     console.warn(`[warn] missing export for /${p.slug}`);
   }
-  app.get([`/${p.slug}`, `/${p.slug}/`], (_req, res) => {
-    const target = p.i18n ? `/${p.slug}/${p.defaultLocale}/` : `/${p.slug}/`;
-    res.redirect(302, target);
-  });
+  // Bare sub-path redirects to where that template actually starts. The trailing-slash
+  // form is handled separately, and only for the i18n templates, so a request never
+  // redirects to itself.
+  const start = p.i18n ? `/${p.slug}/${p.defaultLocale}/` : `/${p.slug}/`;
+  app.get(`/${p.slug}`, (_req, res) => res.redirect(302, start));
+  if (p.i18n) {
+    app.get(`/${p.slug}/`, (_req, res) => res.redirect(302, start));
+  }
   app.use(
     `/${p.slug}`,
     express.static(dir, {
