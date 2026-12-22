@@ -19,6 +19,7 @@ const PREFIXES = [
 ];
 
 app.disable('x-powered-by');
+app.set('strict routing', true);
 
 app.get('/', (_req, res) => {
   const page = path.join(SITE, 'index.html');
