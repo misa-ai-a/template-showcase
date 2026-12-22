@@ -79,6 +79,84 @@ function forceStatic(dir) {
 }
 
 
+
+// A few templates reference icons they never shipped (favicon.ico, icon.png,
+// apple-touch-icon.png). A browser requests those, so a missing file is a 404 in
+// the network log. Write a valid placeholder when the export has no such file.
+function crc32(buf) {
+  let c;
+  let crc = 0xffffffff;
+  for (let n = 0; n < buf.length; n++) {
+    c = (crc ^ buf[n]) & 0xff;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const t = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([t, data])));
+  return Buffer.concat([len, t, data, crc]);
+}
+
+function makePng(size, rgb) {
+  const zlib = require('node:zlib');
+  const stride = size * 3 + 1;
+  const raw = Buffer.alloc(stride * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * stride + 1 + x * 3;
+      raw[i] = rgb[0];
+      raw[i + 1] = rgb[1];
+      raw[i + 2] = rgb[2];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function makeIco(png32) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  const entry = Buffer.alloc(16);
+  entry[0] = 32;
+  entry[1] = 32;
+  entry.writeUInt16LE(1, 4);
+  entry.writeUInt16LE(32, 6);
+  entry.writeUInt32LE(png32.length, 8);
+  entry.writeUInt32LE(22, 12);
+  return Buffer.concat([header, entry, png32]);
+}
+
+function ensureIcons(dir) {
+  const rgb = [17, 17, 17];
+  const wanted = [
+    ['favicon.ico', () => makeIco(makePng(32, rgb))],
+    ['icon.png', () => makePng(512, rgb)],
+    ['apple-touch-icon.png', () => makePng(180, rgb)],
+  ];
+  for (const [name, make] of wanted) {
+    const file = path.join(dir, name);
+    if (fs.existsSync(file)) continue;
+    fs.writeFileSync(file, make());
+    console.log('placeholder icon: ' + path.basename(path.dirname(dir)) + '/' + name);
+  }
+}
+
 // Static export only prefixes Next's own URLs with the basePath. Plain <img src="/x">,
 // srcset candidates, url(/x) in CSS and inline styles keep pointing at the origin root,
 // so after export we rewrite every root-absolute reference that matches a file this
@@ -330,6 +408,7 @@ function main() {
       const out = path.join(dir, 'out');
       if (!fs.existsSync(out)) throw new Error('no out/ directory after build');
       fs.cpSync(out, path.join(SITE, t.slug), { recursive: true });
+      ensureIcons(path.join(SITE, t.slug));
       rewriteAssets(path.join(SITE, t.slug), t.slug);
       const license = path.join(dir, 'LICENSE');
       if (fs.existsSync(license)) fs.copyFileSync(license, path.join(SITE, t.slug, 'LICENSE'));
