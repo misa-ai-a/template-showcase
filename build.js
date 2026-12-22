@@ -78,6 +78,62 @@ function forceStatic(dir) {
   }
 }
 
+
+// Static export only prefixes Next's own URLs with the basePath. Plain <img src="/x">,
+// srcset candidates, url(/x) in CSS and inline styles keep pointing at the origin root,
+// so after export we rewrite every root-absolute reference that matches a file this
+// template actually ships. External URLs, anchors and page routes are left alone.
+function rewriteAssets(dir, slug) {
+  const files = new Set();
+  const exts = new Set(['.html', '.css', '.js', '.json', '.webmanifest', '.xml', '.txt', '.svg']);
+  (function walk(d, rel) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else files.add(r);
+    }
+  })(dir, '');
+
+  let refs = 0;
+  let changedFiles = 0;
+
+  (function walk(d, rel) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) { walk(full, rel ? rel + '/' + e.name : e.name); continue; }
+      if (!exts.has(path.extname(e.name).toLowerCase())) continue;
+
+      const orig = fs.readFileSync(full, 'utf8');
+      let out = orig;
+
+      out = out.replace(/(["'( ,])\/(?!\/)([A-Za-z0-9_\-./%~]+)/g, (m, pre, relPath) => {
+        const clean = relPath.replace(/[.,;:]+$/, '');
+        let decoded = clean;
+        try { decoded = decodeURIComponent(clean); } catch (_) {}
+        if (!files.has(clean) && !files.has(decoded)) return m;
+        refs++;
+        return pre + '/' + slug + '/' + clean;
+      });
+
+      out = out.replace(/(\\\/)(?!\/)([A-Za-z0-9_\-./%~]+)/g, (m, pre, relPath) => {
+        const clean = relPath.replace(/[.,;:]+$/, '');
+        let decoded = clean;
+        try { decoded = decodeURIComponent(clean); } catch (_) {}
+        if (!files.has(clean) && !files.has(decoded)) return m;
+        refs++;
+        return '\\/' + slug + '/' + clean;
+      });
+
+      if (out !== orig) {
+        fs.writeFileSync(full, out);
+        changedFiles++;
+      }
+    }
+  })(dir, '');
+
+  console.log(`asset rewrite (${slug}): ${refs} references in ${changedFiles} files`);
+}
+
 function configFor(slug) {
   const common = `  output: 'export',
   basePath: '/${slug}',
@@ -274,6 +330,7 @@ function main() {
       const out = path.join(dir, 'out');
       if (!fs.existsSync(out)) throw new Error('no out/ directory after build');
       fs.cpSync(out, path.join(SITE, t.slug), { recursive: true });
+      rewriteAssets(path.join(SITE, t.slug), t.slug);
       const license = path.join(dir, 'LICENSE');
       if (fs.existsSync(license)) fs.copyFileSync(license, path.join(SITE, t.slug, 'LICENSE'));
       built.push(t);
