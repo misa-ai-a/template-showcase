@@ -64,6 +64,20 @@ function rm(file) {
   console.log(`removed ${path.relative(ROOT, file)}`);
 }
 
+function forceStatic(dir) {
+  for (const base of ['app', 'src/app'].map((p) => path.join(dir, p))) {
+    if (!fs.existsSync(base)) continue;
+    for (const name of ['robots.ts', 'sitemap.ts']) {
+      const file = path.join(base, name);
+      if (!fs.existsSync(file)) continue;
+      const src = fs.readFileSync(file, 'utf8');
+      if (src.includes('force-static')) continue;
+      fs.writeFileSync(file, "export const dynamic = 'force-static';\n" + src);
+      console.log(`forced static: ${path.relative(ROOT, file)}`);
+    }
+  }
+}
+
 function configFor(slug) {
   const common = `  output: 'export',
   basePath: '/${slug}',
@@ -120,10 +134,20 @@ function patchDesign(dir) {
   rm(path.join(dir, 'middleware.ts'));
   rm(path.join(dir, 'app/api'));
   rm(path.join(dir, 'app/llms.txt'));
-  rm(path.join(dir, 'app/sitemap.ts'));
-  rm(path.join(dir, 'app/robots.ts'));
-  fs.mkdirSync(path.join(dir, 'public'), { recursive: true });
-  write(path.join(dir, 'public/robots.txt'), 'User-agent: *\nAllow: /\n');
+  const layoutFile = path.join(dir, 'app/[locale]/layout.tsx');
+  if (fs.existsSync(layoutFile)) {
+    let src = fs.readFileSync(layoutFile, 'utf8');
+    src = src.replace(
+      "import { getTranslations } from 'next-intl/server';",
+      "import { getTranslations, setRequestLocale } from 'next-intl/server';"
+    );
+    src = src.replace(
+      '  const messages = await getMessages();',
+      '  setRequestLocale(locale);\n  const messages = await getMessages({ locale });'
+    );
+    fs.writeFileSync(layoutFile, src);
+    console.log('patched app/[locale]/layout.tsx for static rendering');
+  }
   const { common } = configFor('design');
   write(
     path.join(dir, 'next.config.ts'),
@@ -164,7 +188,7 @@ export default withNextIntl(nextConfig);
   if (!fs.existsSync(demoBanner)) {
     write(
       demoBanner,
-      "'use client';\n\n// The published landing template imports this component but does not ship it.\n// It only renders when DEMO_MODE is on, so it renders nothing by default.\nexport function DemoBanner() {\n  return null;\n}\n"
+      "'use client';\n\n// The published landing template imports this component but does not ship it.\n// It only renders when DEMO_MODE is on, so it renders nothing by default.\ntype DemoBannerProps = { templateName?: string; buyUrl?: string };\n\nexport function DemoBanner(_props: DemoBannerProps) {\n  return null;\n}\n"
     );
   }
   if (fs.existsSync(path.join(dir, 'next.config.js'))) rm(path.join(dir, 'next.config.js'));
@@ -229,15 +253,18 @@ function main() {
   fs.mkdirSync(SITE, { recursive: true });
   fs.mkdirSync(WORK, { recursive: true });
 
+  const only = process.env.ONLY ? process.env.ONLY.split(',').map((x) => x.trim()) : null;
+  const targets = only ? TEMPLATES.filter((t) => only.includes(t.slug)) : TEMPLATES;
   const built = [];
   const failed = [];
 
-  for (const t of TEMPLATES) {
+  for (const t of targets) {
     const dir = path.join(WORK, t.slug);
     try {
       fs.rmSync(dir, { recursive: true, force: true });
       run(`git clone --depth 1 ${t.repo} ${JSON.stringify(dir)}`, WORK);
       PATCHERS[t.slug](dir);
+      forceStatic(dir);
       run(`npm install --no-audit --no-fund ${t.extraInstallArgs.join(' ')}`.trim(), dir);
       if (t.slug === 'hotel') {
         run('npm run build -- --webpack', dir);
