@@ -120,6 +120,10 @@ function patchDesign(dir) {
   rm(path.join(dir, 'middleware.ts'));
   rm(path.join(dir, 'app/api'));
   rm(path.join(dir, 'app/llms.txt'));
+  rm(path.join(dir, 'app/sitemap.ts'));
+  rm(path.join(dir, 'app/robots.ts'));
+  fs.mkdirSync(path.join(dir, 'public'), { recursive: true });
+  write(path.join(dir, 'public/robots.txt'), 'User-agent: *\nAllow: /\n');
   const { common } = configFor('design');
   write(
     path.join(dir, 'next.config.ts'),
@@ -156,6 +160,13 @@ export default withNextIntl(nextConfig);
 `
   );
   if (fs.existsSync(path.join(dir, 'next.config.ts'))) rm(path.join(dir, 'next.config.ts'));
+  const demoBanner = path.join(dir, 'src/components/DemoBanner.tsx');
+  if (!fs.existsSync(demoBanner)) {
+    write(
+      demoBanner,
+      "'use client';\n\n// The published landing template imports this component but does not ship it.\n// It only renders when DEMO_MODE is on, so it renders nothing by default.\nexport function DemoBanner() {\n  return null;\n}\n"
+    );
+  }
   if (fs.existsSync(path.join(dir, 'next.config.js'))) rm(path.join(dir, 'next.config.js'));
 }
 
@@ -228,7 +239,11 @@ function main() {
       run(`git clone --depth 1 ${t.repo} ${JSON.stringify(dir)}`, WORK);
       PATCHERS[t.slug](dir);
       run(`npm install --no-audit --no-fund ${t.extraInstallArgs.join(' ')}`.trim(), dir);
-      run('npm run build', dir);
+      if (t.slug === 'hotel') {
+        run('npm run build -- --webpack', dir);
+      } else {
+        run('npm run build', dir);
+      }
       const out = path.join(dir, 'out');
       if (!fs.existsSync(out)) throw new Error('no out/ directory after build');
       fs.cpSync(out, path.join(SITE, t.slug), { recursive: true });
