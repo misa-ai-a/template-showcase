@@ -32,7 +32,7 @@ for (const p of PREFIXES) {
   if (!fs.existsSync(dir)) {
     console.warn(`[warn] missing export for /${p.slug}`);
   }
-  app.get(`/${p.slug}`, (_req, res) => {
+  app.get([`/${p.slug}`, `/${p.slug}/`], (_req, res) => {
     const target = p.i18n ? `/${p.slug}/${p.defaultLocale}/` : `/${p.slug}/`;
     res.redirect(302, target);
   });
