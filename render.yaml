@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: studiomeyer-showcase
+    runtime: node
+    plan: free
+    buildCommand: node build.js
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: 22.11.0

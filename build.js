@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+/*
+ * Builds the four free StudioMeyer Next.js templates and assembles them into
+ * ./site, one sub-path per template. Each template stays MIT-licensed and is
+ * cloned from its own public repository at build time; nothing is rewritten
+ * beyond the minimum needed to serve it under a sub-path.
+ */
+const { execSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = __dirname;
+const WORK = path.join(ROOT, '.work');
+const SITE = path.join(ROOT, 'site');
+
+const TEMPLATES = [
+  {
+    slug: 'hotel',
+    name: 'Hotel',
+    blurb: 'Luxury boutique hotel template — Can Serena, Mallorca. Rooms, wellness, dining, experiences, booking widget. English / German / Spanish.',
+    repo: 'https://github.com/studiomeyer-ai/hotel-template.git',
+    i18n: true,
+    extraInstallArgs: [],
+  },
+  {
+    slug: 'restaurant',
+    name: 'Restaurant',
+    blurb: 'Restaurant template with menu, story and reservation sections.',
+    repo: 'https://github.com/studiomeyer-ai/restaurant-template.git',
+    i18n: false,
+    extraInstallArgs: [],
+  },
+  {
+    slug: 'design',
+    name: 'Design',
+    blurb: 'Design studio template with animated sections and a dark editorial look. English / German / Spanish.',
+    repo: 'https://github.com/studiomeyer-ai/design-template.git',
+    i18n: true,
+    extraInstallArgs: ['--legacy-peer-deps'],
+  },
+  {
+    slug: 'landing',
+    name: 'Landing',
+    blurb: 'Free landing page template with scroll animations. English / German / Spanish.',
+    repo: 'https://github.com/studiomeyer-ai/free-landing-template.git',
+    i18n: true,
+    extraInstallArgs: [],
+  },
+];
+
+function run(cmd, cwd) {
+  console.log(`\n$ ${cmd}   (${cwd})`);
+  execSync(cmd, { cwd, stdio: 'inherit', env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', CI: '1' } });
+}
+
+function write(file, contents) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, contents);
+  console.log(`patched ${path.relative(ROOT, file)}`);
+}
+
+function rm(file) {
+  fs.rmSync(file, { recursive: true, force: true });
+  console.log(`removed ${path.relative(ROOT, file)}`);
+}
+
+function configFor(slug) {
+  const common = `  output: 'export',
+  basePath: '/${slug}',
+  trailingSlash: true,
+  images: {
+    unoptimized: true,
+    formats: ['image/avif', 'image/webp'],
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
+    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
+    remotePatterns: [
+      { protocol: 'https', hostname: 'images.unsplash.com' },
+      { protocol: 'https', hostname: 'images.pexels.com' },
+      { protocol: 'https', hostname: 'cdn.pixabay.com' },
+    ],
+  },`;
+  return { common };
+}
+
+function patchHotel(dir) {
+  rm(path.join(dir, 'src/middleware.ts'));
+  const { common } = configFor('hotel');
+  write(
+    path.join(dir, 'next.config.ts'),
+    `import type { NextConfig } from 'next';
+import createNextIntlPlugin from 'next-intl/plugin';
+
+const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
+
+const nextConfig: NextConfig = {
+${common}
+};
+
+export default withNextIntl(nextConfig);
+`
+  );
+}
+
+function patchRestaurant(dir) {
+  const { common } = configFor('restaurant');
+  write(
+    path.join(dir, 'next.config.js'),
+    `/** @type {import('next').NextConfig} */
+const nextConfig = {
+${common}
+  reactStrictMode: true,
+};
+
+module.exports = nextConfig;
+`
+  );
+}
+
+function patchDesign(dir) {
+  rm(path.join(dir, 'middleware.ts'));
+  rm(path.join(dir, 'app/api'));
+  rm(path.join(dir, 'app/llms.txt'));
+  const { common } = configFor('design');
+  write(
+    path.join(dir, 'next.config.ts'),
+    `import type { NextConfig } from 'next';
+import createNextIntlPlugin from 'next-intl/plugin';
+
+const withNextIntl = createNextIntlPlugin();
+
+const nextConfig: NextConfig = {
+${common}
+};
+
+export default withNextIntl(nextConfig);
+`
+  );
+}
+
+function patchLanding(dir) {
+  rm(path.join(dir, 'src/middleware.ts'));
+  const { common } = configFor('landing');
+  write(
+    path.join(dir, 'next.config.mjs'),
+    `import createNextIntlPlugin from 'next-intl/plugin';
+
+const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+${common}
+  reactStrictMode: true,
+};
+
+export default withNextIntl(nextConfig);
+`
+  );
+  if (fs.existsSync(path.join(dir, 'next.config.ts'))) rm(path.join(dir, 'next.config.ts'));
+  if (fs.existsSync(path.join(dir, 'next.config.js'))) rm(path.join(dir, 'next.config.js'));
+}
+
+const PATCHERS = { hotel: patchHotel, restaurant: patchRestaurant, design: patchDesign, landing: patchLanding };
+
+function rootPage(built) {
+  const cards = built
+    .map(
+      (t) => `      <a class="card" href="/${t.slug}/">
+        <span class="num">0${built.indexOf(t) + 1}</span>
+        <h2>${t.name}</h2>
+        <p>${t.blurb}</p>
+        <span class="go">Open /${t.slug}/ &rarr;</span>
+      </a>`
+    )
+    .join('\n');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>StudioMeyer free templates — live showcase</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0b0c; color: #f2efe9; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 72px 24px 96px; }
+  h1 { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 300; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { color: #a8a29a; font-size: 1.05rem; line-height: 1.6; max-width: 60ch; margin: 0 0 56px; }
+  .grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card { display: block; padding: 28px 24px 24px; border: 1px solid #26262a; border-radius: 14px; background: #121214; text-decoration: none; color: inherit; transition: border-color .2s ease, transform .2s ease; }
+  .card:hover { border-color: #4a4a52; transform: translateY(-2px); }
+  .num { display: block; color: #6b6b74; font-size: .8rem; letter-spacing: .18em; margin-bottom: 18px; }
+  h2 { font-size: 1.35rem; font-weight: 400; margin: 0 0 10px; }
+  .card p { color: #a8a29a; font-size: .92rem; line-height: 1.55; margin: 0 0 20px; }
+  .go { color: #e8e3d8; font-size: .88rem; }
+  footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid #26262a; color: #7c7c84; font-size: .85rem; line-height: 1.7; }
+  footer a { color: #b9b4a9; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Four free templates, one live site</h1>
+  <p class="lede">Each template runs on its own sub-path from a single Node process. Every one is the unmodified StudioMeyer template apart from the base path and static-export settings needed to host it here. Demo content ships with the templates; all of it is fictional.</p>
+  <div class="grid">
+${cards}
+  </div>
+  <footer>
+    Templates by <a href="https://studiomeyer.io" rel="noopener">StudioMeyer</a>, MIT licensed. Source: <a href="https://github.com/studiomeyer-ai" rel="noopener">github.com/studiomeyer-ai</a>.
+    Hotel template forked to <a href="https://github.com/misa-ai-a/hotel-template" rel="noopener">misa-ai-a/hotel-template</a>.
+  </footer>
+</main>
+</body>
+</html>
+`;
+}
+
+function main() {
+  fs.rmSync(SITE, { recursive: true, force: true });
+  fs.mkdirSync(SITE, { recursive: true });
+  fs.mkdirSync(WORK, { recursive: true });
+
+  const built = [];
+  const failed = [];
+
+  for (const t of TEMPLATES) {
+    const dir = path.join(WORK, t.slug);
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      run(`git clone --depth 1 ${t.repo} ${JSON.stringify(dir)}`, WORK);
+      PATCHERS[t.slug](dir);
+      run(`npm install --no-audit --no-fund ${t.extraInstallArgs.join(' ')}`.trim(), dir);
+      run('npm run build', dir);
+      const out = path.join(dir, 'out');
+      if (!fs.existsSync(out)) throw new Error('no out/ directory after build');
+      fs.cpSync(out, path.join(SITE, t.slug), { recursive: true });
+      const license = path.join(dir, 'LICENSE');
+      if (fs.existsSync(license)) fs.copyFileSync(license, path.join(SITE, t.slug, 'LICENSE'));
+      built.push(t);
+      console.log(`\n=== ${t.slug} built ===`);
+    } catch (err) {
+      console.error(`\n!!! ${t.slug} failed: ${err.message}`);
+      failed.push({ slug: t.slug, message: err.message });
+    }
+  }
+
+  fs.writeFileSync(path.join(SITE, 'index.html'), rootPage(built.length ? built : TEMPLATES));
+  fs.writeFileSync(
+    path.join(ROOT, 'build-report.json'),
+    JSON.stringify({ built: built.map((t) => t.slug), failed }, null, 2)
+  );
+
+  console.log(`\nbuilt: ${built.map((t) => t.slug).join(', ') || 'none'}`);
+  if (failed.length) console.error(`failed: ${failed.map((f) => f.slug).join(', ')}`);
+  if (!built.length) process.exit(1);
+}
+
+main();
